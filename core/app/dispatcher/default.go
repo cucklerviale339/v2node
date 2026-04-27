@@ -172,44 +172,49 @@ func (d *DefaultDispatcher) getLink(ctx context.Context, network net.Network) (*
 	if user != nil && len(user.Email) > 0 {
 		limit, err = limiter.GetLimiter(sessionInbound.Tag)
 		if err != nil {
-			errors.LogInfo(ctx, "get limiter ", sessionInbound.Tag, " error: ", err)
-			common.Close(outboundLink.Writer)
-			common.Close(inboundLink.Writer)
-			common.Interrupt(outboundLink.Reader)
-			common.Interrupt(inboundLink.Reader)
-			return nil, nil, nil, errors.New("get limiter ", sessionInbound.Tag, " error: ", err)
-		}
-		// Speed Limit and Device Limit
-		w, reject := limit.CheckLimit(user.Email,
-			sessionInbound.Source.Address.IP().String(),
-			sessionInbound.Source.Network == net.Network_TCP)
-		if reject {
-			errors.LogInfo(ctx, "Limited ", user.Email, " by conn or ip")
-			common.Close(outboundLink.Writer)
-			common.Close(inboundLink.Writer)
-			common.Interrupt(outboundLink.Reader)
-			common.Interrupt(inboundLink.Reader)
-			return nil, nil, nil, errors.New("Limited ", user.Email, " by conn or ip")
-		}
-		var lm *LinkManager
-		if lmloaded, ok := d.LinkManagers.Load(user.Email); !ok {
-			lm = &LinkManager{
-				links: make(map[*ManagedWriter]buf.Reader),
+			if err.Error() != "not found" {
+				errors.LogInfo(ctx, "get limiter ", sessionInbound.Tag, " error: ", err)
+				common.Close(outboundLink.Writer)
+				common.Close(inboundLink.Writer)
+				common.Interrupt(outboundLink.Reader)
+				common.Interrupt(inboundLink.Reader)
+				return nil, nil, nil, errors.New("get limiter ", sessionInbound.Tag, " error: ", err)
 			}
-			d.LinkManagers.Store(user.Email, lm)
-		} else {
-			lm = lmloaded.(*LinkManager)
+			errors.LogWarning(ctx, "limiter missing for ", sessionInbound.Tag, ", continue without limit")
 		}
-		managedWriter := &ManagedWriter{
-			writer:  uplinkWriter,
-			manager: lm,
-		}
-		lm.AddLink(managedWriter, outboundLink.Reader)
-		inboundLink.Writer = managedWriter
-		if w != nil {
-			sessionInbound.CanSpliceCopy = 3
-			inboundLink.Writer = rate.NewRateLimitWriter(inboundLink.Writer, w)
-			outboundLink.Writer = rate.NewRateLimitWriter(outboundLink.Writer, w)
+		if limit != nil {
+			// Speed Limit and Device Limit
+			w, reject := limit.CheckLimit(user.Email,
+				sessionInbound.Source.Address.IP().String(),
+				sessionInbound.Source.Network == net.Network_TCP)
+			if reject {
+				errors.LogInfo(ctx, "Limited ", user.Email, " by conn or ip")
+				common.Close(outboundLink.Writer)
+				common.Close(inboundLink.Writer)
+				common.Interrupt(outboundLink.Reader)
+				common.Interrupt(inboundLink.Reader)
+				return nil, nil, nil, errors.New("Limited ", user.Email, " by conn or ip")
+			}
+			var lm *LinkManager
+			if lmloaded, ok := d.LinkManagers.Load(user.Email); !ok {
+				lm = &LinkManager{
+					links: make(map[*ManagedWriter]buf.Reader),
+				}
+				d.LinkManagers.Store(user.Email, lm)
+			} else {
+				lm = lmloaded.(*LinkManager)
+			}
+			managedWriter := &ManagedWriter{
+				writer:  uplinkWriter,
+				manager: lm,
+			}
+			lm.AddLink(managedWriter, outboundLink.Reader)
+			inboundLink.Writer = managedWriter
+			if w != nil {
+				sessionInbound.CanSpliceCopy = 3
+				inboundLink.Writer = rate.NewRateLimitWriter(inboundLink.Writer, w)
+				outboundLink.Writer = rate.NewRateLimitWriter(outboundLink.Writer, w)
+			}
 		}
 		var t *counter.TrafficCounter
 		if c, ok := d.Counter.Load(sessionInbound.Tag); !ok {
@@ -358,38 +363,43 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
 	if user != nil && len(user.Email) > 0 {
 		limit, err = limiter.GetLimiter(sessionInbound.Tag)
 		if err != nil {
-			errors.LogInfo(ctx, "get limiter ", sessionInbound.Tag, " error: ", err)
-			common.Close(outbound.Writer)
-			common.Interrupt(outbound.Reader)
-			return errors.New("get limiter ", sessionInbound.Tag, " error: ", err)
-		}
-		// Speed Limit and Device Limit
-		w, reject := limit.CheckLimit(user.Email,
-			sessionInbound.Source.Address.IP().String(),
-			sessionInbound.Source.Network == net.Network_TCP)
-		if reject {
-			errors.LogInfo(ctx, "Limited ", user.Email, " by conn or ip")
-			common.Close(outbound.Writer)
-			common.Interrupt(outbound.Reader)
-			return errors.New("Limited ", user.Email, " by conn or ip")
-		}
-		var lm *LinkManager
-		if lmloaded, ok := d.LinkManagers.Load(user.Email); !ok {
-			lm = &LinkManager{
-				links: make(map[*ManagedWriter]buf.Reader),
+			if err.Error() != "not found" {
+				errors.LogInfo(ctx, "get limiter ", sessionInbound.Tag, " error: ", err)
+				common.Close(outbound.Writer)
+				common.Interrupt(outbound.Reader)
+				return errors.New("get limiter ", sessionInbound.Tag, " error: ", err)
 			}
-			d.LinkManagers.Store(user.Email, lm)
-		} else {
-			lm = lmloaded.(*LinkManager)
+			errors.LogWarning(ctx, "limiter missing for ", sessionInbound.Tag, ", continue without limit")
 		}
-		managedWriter := &ManagedWriter{
-			writer:  outbound.Writer,
-			manager: lm,
-		}
-		outbound.Writer = managedWriter
-		if w != nil {
-			sessionInbound.CanSpliceCopy = 3
-			outbound.Writer = rate.NewRateLimitWriter(outbound.Writer, w)
+		if limit != nil {
+			// Speed Limit and Device Limit
+			w, reject := limit.CheckLimit(user.Email,
+				sessionInbound.Source.Address.IP().String(),
+				sessionInbound.Source.Network == net.Network_TCP)
+			if reject {
+				errors.LogInfo(ctx, "Limited ", user.Email, " by conn or ip")
+				common.Close(outbound.Writer)
+				common.Interrupt(outbound.Reader)
+				return errors.New("Limited ", user.Email, " by conn or ip")
+			}
+			var lm *LinkManager
+			if lmloaded, ok := d.LinkManagers.Load(user.Email); !ok {
+				lm = &LinkManager{
+					links: make(map[*ManagedWriter]buf.Reader),
+				}
+				d.LinkManagers.Store(user.Email, lm)
+			} else {
+				lm = lmloaded.(*LinkManager)
+			}
+			managedWriter := &ManagedWriter{
+				writer:  outbound.Writer,
+				manager: lm,
+			}
+			outbound.Writer = managedWriter
+			if w != nil {
+				sessionInbound.CanSpliceCopy = 3
+				outbound.Writer = rate.NewRateLimitWriter(outbound.Writer, w)
+			}
 		}
 		var t *counter.TrafficCounter
 		if c, ok := d.Counter.Load(sessionInbound.Tag); !ok {
